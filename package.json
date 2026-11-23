@@ -1,0 +1,9 @@
+{
+  "name": "boom-survival-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WebSocket relay server for Boom Survival (Render deployment)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "ws": "^8.18.0" }
+}
