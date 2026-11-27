@@ -1,9 +1,18 @@
 const http = require('http');
+const crypto = require('crypto');
+const fs = require('fs');
 const WebSocket = require('ws');
 const PORT = process.env.PORT || 10000;
 const MAX_PLAYERS = Number(process.env.MAX_PLAYERS || 15);
 const rooms = new Map();
 const clients = new Map();
+/* accounts: nick + password (scrypt hash). Saved to ACC_FILE when possible. */
+const ACC_FILE = process.env.ACC_FILE || 'accounts.json';
+const accounts = new Map();
+try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(ACC_FILE, 'utf8')))) accounts.set(k, v); } catch (e) {}
+function saveAccounts() { try { fs.writeFileSync(ACC_FILE, JSON.stringify(Object.fromEntries(accounts))); } catch (e) {} }
+function hashPass(pass, salt) { return crypto.scryptSync(pass, salt, 32).toString('hex'); }
+const NICK_RE = /^[A-Za-z0-9_\u0400-\u04FF]{3,16}$/;
 
 const server = http.createServer((req, res) => {
   if (req.url === '/health' || req.url === '/') {
@@ -30,6 +39,20 @@ wss.on('connection',(ws)=>{
   ws.on('message',(buf)=>{
     let m; try {m=JSON.parse(buf.toString());} catch {return;}
     if(!m || typeof m.t!=='string') return;
+    if(m.t==='register'||m.t==='login'){
+      const name=String(m.name||'').trim(), pass=String(m.pass||'');
+      if(!NICK_RE.test(name)||pass.length<4||pass.length>64){send(ws,{t:'auth',ok:false,message:'Ник 3–16 символов, пароль от 4 символов'});return;}
+      const key=name.toLowerCase();
+      if(m.t==='register'){
+        if(accounts.has(key)){send(ws,{t:'auth',ok:false,message:'Ник занят'});return;}
+        const salt=crypto.randomBytes(16).toString('hex');
+        accounts.set(key,{name,salt,hash:hashPass(pass,salt)}); saveAccounts();
+        send(ws,{t:'auth',ok:true,name}); return;
+      }
+      const a=accounts.get(key);
+      if(!a||hashPass(pass,a.salt)!==a.hash){send(ws,{t:'auth',ok:false,message:'Неверный ник или пароль'});return;}
+      send(ws,{t:'auth',ok:true,name:a.name}); return;
+    }
     if(m.t==='join'){
       const room=String(m.room||'main').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,32)||'main';
       if(ws.room) remove(ws);
